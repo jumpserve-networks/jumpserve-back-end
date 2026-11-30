@@ -51,6 +51,8 @@ def rows(kind, params=None, public=False):
         projection = 'id,owner_id,paper,status,reason,original_artifact_id,created_at,expires_at'
     elif kind == 'paper_reviews' and not public:
         projection = 'study_id,status,revision,title,domain,metadata,seeds,coverage,reason,confirmation,confirmed_at,created_at,updated_at'
+    elif kind == 'skill_submissions' and not public:
+        projection = 'study_id,reproduced_claim_count,discrepant_claim_count,inconclusive_claim_count,untested_claim_count'
     elif kind == "study_owners" and not public:
         projection = "study_id,owner_id"
     elif kind == 'audit_events' and not public:

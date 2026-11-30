@@ -28,6 +28,7 @@ class PaperCatalog(unittest.TestCase):
             for row, status in zip(self.studies, ('running', 'budget', 'cancelled', 'completed', 'completed-with-blockers', 'deadline'))]
         self.published = {self.studies[-1]['id'], self.studies[3]['id']}
         self.reviews = []
+        self.skill_submissions = []
         self.events = []; self.profiles = []; self.owners = {}; self.auth_users = {}
         self.patchers = [patch.object(store, 'rows', side_effect=self.rows), patch.object(store, 'rpc'),
             patch.object(store, 'artifact_bytes'), patch.object(store, 'artifact'), patch.object(store, 'request', side_effect=lambda path, **kwargs:self.auth_users.get(path.rsplit('/',1)[-1])), patch.object(api, 'authenticate')]
@@ -35,13 +36,14 @@ class PaperCatalog(unittest.TestCase):
         for p in self.patchers: self.addCleanup(p.stop)
     def rows(self, kind, params=None, public=False):
         self.calls.append((kind, copy.deepcopy(params), public))
-        self.assertIn(kind, ('studies', 'autonomy_workflows', 'paper_reviews', 'audit_events', 'profiles'))
+        self.assertIn(kind, ('studies', 'autonomy_workflows', 'paper_reviews', 'audit_events', 'profiles', 'skill_submissions'))
         if kind == 'profiles':
             ids = params['id'][4:-1].split(',')
             rows = [r for r in self.profiles if r['id'] in ids]
-        elif kind in ('autonomy_workflows', 'paper_reviews', 'audit_events'):
+        elif kind in ('autonomy_workflows', 'paper_reviews', 'audit_events', 'skill_submissions'):
             ids = [params['study_id'][3:]] if params['study_id'].startswith('eq.') else params['study_id'][4:-1].split(',')
-            values = {'autonomy_workflows':self.workflow, 'paper_reviews':self.reviews, 'audit_events':self.events}[kind]
+            values = {'autonomy_workflows':self.workflow, 'paper_reviews':self.reviews, 'audit_events':self.events,
+                      'skill_submissions':self.skill_submissions}[kind]
             rows = [r for r in values if r['study_id'] in ids]
         else:
             rows = copy.deepcopy(self.studies)
@@ -95,6 +97,28 @@ class PaperCatalog(unittest.TestCase):
         expected = [r['id'] for r in self.studies if r['study_kind'] == 'paper']
         self.assertEqual(seen, expected); self.assertEqual(len(seen), 126); self.assertEqual(len(set(seen)), 126)
         self.assertTrue(any(params.get('offset', 0)>0 for _, params, _ in self.calls))
+
+    def test_claim_counts_are_opt_in_and_limited_to_shared_assessments_on_the_requested_page(self):
+        paper_id = self.studies[0]['id']
+        other_id = self.studies[1]['id']
+        actor = '11111111-2222-4222-8222-222222222222'
+        self.owners = {paper_id: actor}
+        self.mocks[-1].return_value = actor
+        record = dict(reproduced_claim_count=2, discrepant_claim_count=1, inconclusive_claim_count=0, untested_claim_count=4)
+        self.skill_submissions = [dict(record, study_id=paper_id, bundle=SECRET),
+                                  dict(record, study_id=None, bundle=SECRET)]
+        self.assertNotIn('claim_counts', catalog.papers()['papers'][0])
+        self.assertFalse(any(kind == 'skill_submissions' for kind, _, _ in self.calls))
+        for query in (dict(claim_counts='1'), dict(claim_counts='1', mine='1')):
+            event = self.event(query=query)
+            event['headers'] = {'Authorization': 'Bearer fixture-token'} if 'mine' in query else {}
+            response = api.handler(event)
+            self.assertEqual(response['statusCode'], 200)
+            self.assertNotIn(SECRET, response['body'])
+            rows = {paper['id']: paper['claim_counts'] for paper in json.loads(response['body'])['papers']}
+            self.assertEqual(rows[paper_id], dict(reproduced=2, discrepant=1, inconclusive=0, untested=4))
+            if 'mine' in query: self.assertEqual(set(rows), {paper_id})
+            else: self.assertIsNone(rows[other_id])
 
     def test_inserting_new_papers_between_pages_does_not_shift_older_page_membership(self):
         first = catalog.papers(); expected = [r['id'] for r in self.studies[10:20]]

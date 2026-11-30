@@ -18,6 +18,7 @@ from workflow import canonical, identifier
 VERSION = 'research-paper-catalog-v1'
 PAGE_SIZE = 10
 WORKFLOW_STATUSES = {'running', 'completed', 'completed-with-blockers', 'deadline', 'budget', 'cancelled'}
+CLAIM_OUTCOMES = ('reproduced', 'discrepant', 'inconclusive', 'untested')
 
 def timestamp(value):
     if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})', value):
@@ -120,7 +121,25 @@ def initiator_names(studies):
                 if name: names[actor] = name
     return {study: names.get(next(iter(value))) for study, value in actors.items() if len(value) == 1}
 
-def papers(before=None, include_authors=False, include_initiator=False, owner_id=None, study_id=None):
+def shared_claim_counts(ids):
+    if not ids: return {}
+    rows = collect('skill_submissions', dict(study_id='in.(' + ','.join(sorted(ids)) + ')',
+        order='study_id.asc'), len(ids)+1)
+    result = {}
+    for row in rows:
+        study_id = row.get('study_id')
+        if study_id not in ids or study_id in result:
+            raise store.StoreError('Assessment claim count coverage is invalid.')
+        counts = {outcome: row.get(outcome + '_claim_count') for outcome in CLAIM_OUTCOMES}
+        if all(value is None for value in counts.values()):
+            result[study_id] = None
+        elif all(type(value) is int and 0 <= value <= 2147483647 for value in counts.values()):
+            result[study_id] = counts
+        else:
+            raise store.StoreError('Assessment claim counts are invalid.')
+    return result
+
+def papers(before=None, include_authors=False, include_initiator=False, owner_id=None, study_id=None, include_claim_counts=False):
     params = dict(study_kind='eq.paper', select='id,title,study_kind,paper_upload,created_at', order='created_at.desc,id.desc')
     if study_id is not None: params['id'] = 'eq.' + identifier(study_id)
     if owner_id is not None:
@@ -161,9 +180,11 @@ def papers(before=None, include_authors=False, include_initiator=False, owner_id
     if len(public_ids) != len(published) or not public_ids.issubset(ids): raise store.StoreError('Paper publication coverage is invalid.')
     bibliography = prepared_bibliography(selected)
     initiators = initiator_names(selected) if include_initiator else {}
+    claim_counts = shared_claim_counts(ids) if include_claim_counts else {}
     results = [dict(id=row['id'], title=bibliography.get(row['id'], {}).get('title') or (None if paper_titles.filename_title(row) else row['title']),
         **({'authors':bibliography.get(row['id'], {}).get('authors')} if include_authors else {}),
         **({'initiated_by':initiators.get(row['id'])} if include_initiator else {}),
+        **({'claim_counts':claim_counts.get(row['id'])} if include_claim_counts else {}),
         created_at=row['created_at'], workflow_status=states.get(row['id']), published=row['id'] in public_ids) for row in selected]
     result = dict(version=VERSION, access='owner-read-only' if owner_id is not None else 'public-read-only', papers=results, coverage=dict(papers=len(results)),
         next_cursor=cursor(selected[-1]) if len(rows)>PAGE_SIZE else None)

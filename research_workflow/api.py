@@ -142,7 +142,8 @@ def dispatch(event, actor=None):
         mine = query.get('mine') == '1'
         if mine and not actor: raise HttpError(401, 'Sign in to view your assessments.')
         return paper_catalog.papers(query.get('before'), include_authors=query.get('bibliography') == '1',
-            include_initiator=query.get('initiator') == '1', owner_id=actor if mine else None)
+            include_initiator=query.get('initiator') == '1', owner_id=actor if mine else None,
+            include_claim_counts=query.get('claim_counts') == '1')
     if path.startswith('/research/papers/') and method == 'GET':
         parts = path.split('/')
         if len(parts) == 4:
