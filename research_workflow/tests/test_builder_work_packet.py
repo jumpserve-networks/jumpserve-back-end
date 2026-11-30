@@ -1,4 +1,5 @@
 """Development regressions for observed stalls; no live models or measurements."""
+import datetime as dt
 import copy
 import json
 import os
@@ -130,20 +131,22 @@ class CounterEnvelope(unittest.TestCase):
         with self.assertRaises(ValueError):network_spec.specs(other,verify_hashes=False)
 
     def test_new_counter_policy_requires_qualification_and_exact_immutable_hash(self):
+        # Exercise the immutable historical pricing fixture before its expiry.
+        as_of = dt.datetime(2026, 11, 20, tzinfo=dt.timezone.utc)
         spec=network_spec.specs(self.full_grid(),verify_hashes=False)[0]
         policy=json.loads(autonomy_costs.NETEM_POLICY_PATH.read_bytes())
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'policy.json';policy['approved_for_lab_execution']=False;path.write_bytes(canonical(policy))
             with patch.object(autonomy_costs,'NETEM_POLICY_PATH',path):
-                with self.assertRaisesRegex(ValueError,'operational qualification'):autonomy_costs.builtin_quote(canonical(spec))
+                with self.assertRaisesRegex(ValueError,'operational qualification'):autonomy_costs.builtin_quote(canonical(spec), today=as_of)
             policy['approved_for_lab_execution']=True;path.write_bytes(canonical(policy))
             env=dict(NETWORK_NETEM_IPERF_FUNCTION='arn:aws:lambda:us-east-1:395567831870:function:Fixture:1',NETWORK_NETEM_IPERF_POLICY_SHA256=digest(canonical(policy)))
             with patch.object(autonomy_costs,'NETEM_POLICY_PATH',path),patch.dict(os.environ,env):
-                quote=autonomy_costs.builtin_quote(canonical(spec));self.assertEqual(quote['cents'],100)
+                quote=autonomy_costs.builtin_quote(canonical(spec), today=as_of);self.assertEqual(quote['cents'],100)
                 spec['limits']['max_network_bytes']=100000000001
-                with self.assertRaisesRegex(ValueError,'counter/output'):autonomy_costs.builtin_quote(canonical(spec))
+                with self.assertRaisesRegex(ValueError,'counter/output'):autonomy_costs.builtin_quote(canonical(spec), today=as_of)
             with patch.object(autonomy_costs,'NETEM_POLICY_PATH',path),patch.dict(os.environ,dict(env,NETWORK_NETEM_IPERF_POLICY_SHA256='0'*64)):
-                with self.assertRaisesRegex(ValueError,'matching server-owned'):autonomy_costs.builtin_quote(canonical(network_spec.specs(self.full_grid(),verify_hashes=False)[0]))
+                with self.assertRaisesRegex(ValueError,'matching server-owned'):autonomy_costs.builtin_quote(canonical(network_spec.specs(self.full_grid(),verify_hashes=False)[0]), today=as_of)
         contract=autonomy_inputs.runner_contracts()['netem-iperf-v1']
         self.assertEqual(contract['counter_envelope']['maximum_bytes'],100000000000)
 

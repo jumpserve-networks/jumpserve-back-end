@@ -58,6 +58,8 @@ class TrafficAllowance(unittest.TestCase):
                     costs.builtin_quote(canonical(dict(runner=runner)))
 
     def test_approved_fixture_quote_enforces_hash_expiry_and_other_bounds(self):
+        # Exercise the immutable historical pricing fixture before its expiry.
+        as_of = dt.datetime(2026, 11, 20, tzinfo=dt.timezone.utc)
         for runner,path,proto,prefix,reservation in (
             ('built-package-v1',costs.BUILT_POLICY_PATH,built_protocol(),'BUILT_PACKAGE',2000),
             ('netem-iperf-v1',costs.NETEM_POLICY_PATH,packet_tests.CounterEnvelope().full_grid(),'NETEM_IPERF',100)):
@@ -69,14 +71,14 @@ class TrafficAllowance(unittest.TestCase):
                 attr='BUILT_POLICY_PATH' if runner=='built-package-v1' else 'NETEM_POLICY_PATH'
                 env={f'NETWORK_{prefix}_FUNCTION':'arn:aws:lambda:us-east-1:395567831870:function:SoftwareFixture:1',f'NETWORK_{prefix}_POLICY_SHA256':digest(canonical(policy))}
                 with patch.object(costs,attr,fixture),patch.dict(os.environ,env):
-                    quote=costs.builtin_quote(canonical(spec));self.assertEqual(quote['cents'],reservation)
+                    quote=costs.builtin_quote(canonical(spec), today=as_of);self.assertEqual(quote['cents'],reservation)
                     self.assertIsNone(quote['quote']['measured_charges_usd'])
                     for key,bad in (('max_network_bytes',MAXIMUM+1),('max_instances',2),('wall_seconds',1801),('max_output_bytes',3000001)):
                         changed=copy.deepcopy(spec);changed['limits'][key]=bad
-                        with self.subTest(key=key),self.assertRaises(ValueError):costs.builtin_quote(canonical(changed))
+                        with self.subTest(key=key),self.assertRaises(ValueError):costs.builtin_quote(canonical(changed), today=as_of)
                     with self.assertRaisesRegex(ValueError,'expired'):costs.builtin_quote(canonical(spec),today=dt.datetime(2026,11,27,tzinfo=dt.timezone.utc))
                     with patch.dict(os.environ,{f'NETWORK_{prefix}_POLICY_SHA256':'0'*64}):
-                        with self.assertRaisesRegex(ValueError,'matching server-owned'):costs.builtin_quote(canonical(spec))
+                        with self.assertRaisesRegex(ValueError,'matching server-owned'):costs.builtin_quote(canonical(spec), today=as_of)
 
     def test_contracts_and_requested_full_grid_allowance_stay_consistent(self):
         contracts=autonomy_inputs.runner_contracts()
