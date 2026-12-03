@@ -85,18 +85,22 @@ def google_display_name(actor):
     return None
 
 def initiator_names(studies):
-    """Publish the recorded intake actor's profile name, then Google name."""
+    """Publish the recorded assessment initiator's profile or Google display name."""
     ids = {row['id'] for row in studies}
     if not ids: return {}
     events = collect('audit_events', dict(study_id='in.(' + ','.join(sorted(ids)) + ')',
-        action='eq.intake', select='study_id,actor_id,action', order='study_id.asc,id.asc'), PAGE_SIZE*10+1)
+        action='in.(intake,share-local-assessment)', select='study_id,actor_id,action', order='study_id.asc,id.asc'), PAGE_SIZE*10+1)
     if len(events) > PAGE_SIZE*10: raise store.StoreError('Assessment initiator coverage exceeds the interactive bound.')
-    actors = {}
+    intake_actors, share_actors = {}, {}
     for event in events:
-        if event.get('study_id') not in ids or event.get('action') != 'intake': raise store.StoreError('Assessment initiator coverage is invalid.')
+        action = event.get('action')
+        if event.get('study_id') not in ids or action not in ('intake', 'share-local-assessment'): raise store.StoreError('Assessment initiator coverage is invalid.')
         try: actor = identifier(event.get('actor_id'))
         except (ValueError, TypeError): raise store.StoreError('Assessment initiator identity is invalid.') from None
+        actors = intake_actors if action == 'intake' else share_actors
         actors.setdefault(event['study_id'], set()).add(actor)
+    # Local skill submissions can have a recorded sharer without an intake event.
+    actors = share_actors | intake_actors
     # Conflicting historical intake actors are ambiguous, not a reason to pick
     # the current owner or whoever happens to be viewing the public page.
     actor_ids = {next(iter(value)) for value in actors.values() if len(value) == 1}
