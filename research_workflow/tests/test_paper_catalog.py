@@ -286,8 +286,18 @@ class PaperCatalog(unittest.TestCase):
         self.assertNotIn(SECRET,response['body']);self.assertNotIn(first,response['body']);self.assertNotIn(second,response['body'])
         for kind,params,public in self.calls:
             if kind=='profiles':self.assertEqual(params['select'],'id,first_name,last_name');self.assertFalse(public)
-            if kind=='audit_events':self.assertEqual(params['action'],'eq.intake');self.assertEqual(params['select'],'study_id,actor_id,action')
+            if kind=='audit_events':self.assertEqual(params['action'],'in.(intake,share-local-assessment)');self.assertEqual(params['select'],'study_id,actor_id,action')
         for mock in self.mocks[1:]:mock.assert_not_called()
+
+    def test_shared_local_assessment_uses_the_recorded_sharer_when_there_is_no_intake(self):
+        owner, intake = (str(uuid.uuid4()) for _ in range(2))
+        study = self.studies[0]['id']
+        self.profiles = [dict(id=owner,first_name='Local',last_name='Researcher'),
+                         dict(id=intake,first_name='Original',last_name='Initiator')]
+        self.events = [dict(study_id=study,actor_id=owner,action='share-local-assessment')]
+        self.assertEqual(catalog.initiator_names(self.studies[:1]), {study:'Local Researcher'})
+        self.events.append(dict(study_id=study,actor_id=intake,action='intake'))
+        self.assertEqual(catalog.initiator_names(self.studies[:1]), {study:'Original Initiator'})
 
     def test_missing_blank_or_conflicting_initiators_remain_unknown(self):
         actor='11111111-2222-4222-8222-222222222222';row=self.studies[0]
